@@ -193,3 +193,8 @@ export function formatEntsoePeriod(date: Date): string {
     const pad = (n: number) => String(n).padStart(2, '0');
     return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}`;
 }
+
+/** Money with a typographic minus sign: €12.50 / −€3.10 */
+export function fmtEur(v: number): string {
+    return `${v < 0 ? '−' : ''}€${Math.abs(v).toFixed(2)}`;
+}

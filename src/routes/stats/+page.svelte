@@ -4,8 +4,11 @@
     import { settings } from '$lib/stores.svelte.js';
     import { meterStore } from '$lib/meterStore.svelte.js';
     import { priceStore } from '$lib/priceStore.svelte.js';
+    import { evStore } from '$lib/evStore.svelte.js';
+    import { loadMissingPrices } from '$lib/priceLoader.js';
+    import EvToggle from '$lib/components/EvToggle.svelte';
     import { computeDaySavings, aggregateSavings, mondayOf, type DaySavings } from '$lib/savings.js';
-    import { getTodayBelgian, formatEuroPrice } from '$lib/priceUtils.js';
+    import { getTodayBelgian, formatEuroPrice, fmtEur } from '$lib/priceUtils.js';
     import { trackEvent } from '$lib/analytics.js';
 
     const today = getTodayBelgian();
@@ -20,51 +23,20 @@
         return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
     }
 
-    function fmtEur(v: number): string {
-        return `${v < 0 ? '−' : ''}€${Math.abs(v).toFixed(2)}`;
-    }
-
     // ── Analysis window: last 26 weeks of meter data ─────────────────────────
     const cutoff = isoOffset(today, -182);
     const analysisDates = $derived(
         Object.keys(meterStore.data).filter((d) => d >= cutoff && d <= today).sort()
     );
 
-    // ── Fetch missing prices in ≤31-day chunks ───────────────────────────────
+    // ── Fetch missing prices (shared loader, ≤31-day chunks) ─────────────────
     let isLoadingPrices = $state(false);
-    const requested = new Set<string>();
 
     $effect(() => {
         const missing = analysisDates.filter((d) => !priceStore.data[d]);
         if (missing.length === 0) return;
-
-        const ranges: { from: string; to: string }[] = [];
-        let start = missing[0];
-        let prev  = missing[0];
-        for (const d of missing.slice(1)) {
-            const span = (Date.parse(d) - Date.parse(start)) / 86_400_000;
-            if (span >= 31) {
-                ranges.push({ from: start, to: prev });
-                start = d;
-            }
-            prev = d;
-        }
-        ranges.push({ from: start, to: prev });
-
-        const todo = ranges.filter((r) => !requested.has(`${r.from}:${r.to}`));
-        if (todo.length === 0) return;
-        for (const r of todo) requested.add(`${r.from}:${r.to}`);
-
         isLoadingPrices = true;
-        Promise.all(
-            todo.map((r) =>
-                fetch(`/api/prices/range?from=${r.from}&to=${r.to}`)
-                    .then((res) => res.json())
-                    .then((body: { prices: Record<string, import('$lib/types.js').HourlyPrice[]> }) =>
-                        priceStore.merge(body.prices))
-                    .catch(() => { /* sections render with what we have */ })
-            )
-        ).finally(() => { isLoadingPrices = false; });
+        loadMissingPrices(missing).finally(() => { isLoadingPrices = false; });
     });
 
     // ── Per-day savings ──────────────────────────────────────────────────────
@@ -73,7 +45,7 @@
         for (const date of analysisDates) {
             const prices = priceStore.data[date];
             if (!prices) continue;
-            const s = computeDaySavings(date, meterStore.data[date], prices, settings.thresholds.cheap);
+            const s = computeDaySavings(date, evStore.meterFor(date, settings.includeEv), prices, settings.thresholds.cheap);
             if (s) out[date] = s;
         }
         return out;
@@ -272,6 +244,15 @@
                         · statistieken over de laatste 26 weken ({analysisDates.length} dagen)
                     {/if}
                 </p>
+            {/if}
+
+            {#if evStore.sessionCount > 0}
+                <div class="flex items-center gap-2 -mt-2">
+                    <EvToggle />
+                    {#if !settings.includeEv}
+                        <span class="text-[11px] text-muted-foreground">Verbruik zonder EV-laden (geschat)</span>
+                    {/if}
+                </div>
             {/if}
 
             <!-- ── Period overview (dag/week/maand) ─────────────────────── -->

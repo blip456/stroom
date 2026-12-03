@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onMount } from 'svelte';
     import { goto } from '$app/navigation';
-    import { Settings, Maximize2, X, RotateCcw, CalendarDays, ChevronDown, ChartColumn } from '@lucide/svelte';
+    import { Settings, Maximize2, X, RotateCcw, CalendarDays, ChevronDown, ChartColumn, EvCharger } from '@lucide/svelte';
     import PriceChart from '$lib/components/PriceChart.svelte';
     import CurrentPriceCard from '$lib/components/CurrentPriceCard.svelte';
     import CheapestWindowCard from '$lib/components/CheapestWindowCard.svelte';
@@ -9,7 +9,8 @@
     import AlertBadge from '$lib/components/AlertBadge.svelte';
     import Seo from '$lib/components/Seo.svelte';
     import { settings } from '$lib/stores.svelte.js';
-    import { meterStore } from '$lib/meterStore.svelte.js';
+    import { evStore } from '$lib/evStore.svelte.js';
+    import EvToggle from '$lib/components/EvToggle.svelte';
     import { trackEvent } from '$lib/analytics.js';
     import {
         getTodayBelgian,
@@ -92,6 +93,9 @@
     });
 
     const pad = (n: number) => String(n).padStart(2, '0');
+
+    // Meter data for the shown day; EV charging is removed when the toggle is off
+    const meterForDay = $derived(evStore.meterFor(data.date, settings.includeEv));
 
     function navigate(dir: -1 | 1) {
         const [y, m, d] = localDate.split('-').map(Number);
@@ -267,6 +271,13 @@
                     <CalendarDays size={20} />
                 </a>
                 <a
+                    href="/ev"
+                    class="p-2 rounded-xl hover:bg-accent transition-colors text-muted-foreground hover:text-foreground"
+                    aria-label="EV opladen"
+                >
+                    <EvCharger size={20} />
+                </a>
+                <a
                     href="/settings"
                     class="p-2 rounded-xl hover:bg-accent transition-colors text-muted-foreground hover:text-foreground"
                     aria-label="Instellingen"
@@ -333,6 +344,16 @@
                     </button>
             </div>
 
+            <!-- EV toggle (only when charging sessions are imported) -->
+            {#if evStore.sessionCount > 0}
+                <div class="px-4 pt-3 flex items-center gap-2">
+                    <EvToggle />
+                    {#if !settings.includeEv && evStore.evHourly[data.date]}
+                        <span class="text-[11px] text-muted-foreground">EV-laden op deze dag uitgesloten</span>
+                    {/if}
+                </div>
+            {/if}
+
             <!-- Chart -->
             <div class="px-4 pt-4 pb-2 relative">
                 <!-- Fullscreen button overlaid top-right of chart -->
@@ -360,7 +381,7 @@
                     <PriceChart
                         prices={data.prices}
                         thresholds={settings.thresholds}
-                        meterData={meterStore.forDate(data.date)}
+                        meterData={meterForDay}
                         currentHour={isToday ? currentHour : -1}
                     />
                 {/if}
@@ -372,7 +393,7 @@
             <DayStatsCard
                 date={data.date}
                 prices={data.prices}
-                meter={meterStore.forDate(data.date)}
+                meter={meterForDay}
                 thresholds={settings.thresholds}
                 {isToday}
             />

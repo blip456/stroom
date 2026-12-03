@@ -1,6 +1,7 @@
 import { browser } from '$app/environment';
 import { DEFAULT_THRESHOLDS, normalizeThresholds } from './priceUtils.js';
 import type { Thresholds } from './types.js';
+import { DEFAULT_TARIFF, normalizeTariffs, type TariffSet } from './tariffs.js';
 
 const STORAGE_KEY = 'ew-settings';
 
@@ -10,6 +11,8 @@ class Settings {
     cheap = $state(DEFAULT_THRESHOLDS.cheap);
     notificationsEnabled = $state(false);
     windowHours = $state(3); // cheapest-window planner block duration (1–4)
+    includeEv = $state(true); // false → EV charging is removed from consumption views
+    tariffs = $state<TariffSet[]>([{ ...DEFAULT_TARIFF }]);
 
     load() {
         if (!browser) return;
@@ -30,6 +33,8 @@ class Settings {
                 this.notificationsEnabled = data.notificationsEnabled;
             if (typeof data.windowHours === 'number' && data.windowHours >= 1 && data.windowHours <= 4)
                 this.windowHours = data.windowHours;
+            if (typeof data.includeEv === 'boolean') this.includeEv = data.includeEv;
+            if (Array.isArray(data.tariffs)) this.tariffs = normalizeTariffs(data.tariffs);
         } catch {}
     }
 
@@ -42,7 +47,9 @@ class Settings {
                 nearFree: this.nearFree,
                 cheap: this.cheap,
                 notificationsEnabled: this.notificationsEnabled,
-                windowHours: this.windowHours
+                windowHours: this.windowHours,
+                includeEv: this.includeEv,
+                tariffs: $state.snapshot(this.tariffs)
             })
         );
     }

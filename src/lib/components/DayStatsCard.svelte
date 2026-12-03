@@ -2,7 +2,7 @@
     import { TrendingDown, TrendingUp, ChartColumn } from '@lucide/svelte';
     import type { HourlyPrice, HourlyMeterData, Thresholds } from '$lib/types.js';
     import { computeDaySavings } from '$lib/savings.js';
-    import { formatEuroPrice } from '$lib/priceUtils.js';
+    import { formatEuroPrice, fmtEur } from '$lib/priceUtils.js';
 
     let {
         date,
@@ -19,10 +19,6 @@
     } = $props();
 
     const stats = $derived(computeDaySavings(date, meter, prices, thresholds.cheap));
-
-    function fmtEur(v: number): string {
-        return `${v < 0 ? '−' : ''}€${Math.abs(v).toFixed(2)}`;
-    }
 
     // Savings as a share of the fixed-price reference cost
     const savingsPct = $derived(

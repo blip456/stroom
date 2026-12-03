@@ -1,9 +1,13 @@
 <script lang="ts">
-    import { ArrowLeft, Bell, BellOff, Zap, Upload, Trash2 } from '@lucide/svelte';
+    import { ArrowLeft, Bell, BellOff, Zap, Upload, Trash2, EvCharger, Receipt, Download, Plus } from '@lucide/svelte';
     import { browser } from '$app/environment';
     import { settings } from '$lib/stores.svelte.js';
     import { meterStore } from '$lib/meterStore.svelte.js';
     import { parseFluviusCsv } from '$lib/fluviusParser.js';
+    import { evStore } from '$lib/evStore.svelte.js';
+    import { parseEvRows, parseEvCsv, type EvParseResult } from '$lib/evParser.js';
+    import { TARIFF_FIELDS, DEFAULT_TARIFF, type TariffSet } from '$lib/tariffs.js';
+    import { createBackup, restoreBackup } from '$lib/backup.js';
     import { subscribeToPush, unsubscribeFromPush, getNotificationPermission } from '$lib/notifications.js';
     import { formatEuroPrice, ALERT_NAMES } from '$lib/priceUtils.js';
     import { trackEvent } from '$lib/analytics.js';
@@ -102,7 +106,7 @@
                 trackEvent('fluvius_import', { status: 'error', reason: 'no_data' });
                 return;
             }
-            meterStore.merge(result.data);
+            meterStore.merge(result.data, result.peaks);
             uploadStatus = 'success';
             trackEvent('fluvius_import', { status: 'success', days: result.daysFound });
             const range  = result.dateFrom && result.dateTo
@@ -119,6 +123,109 @@
         }
         // Reset file input so the same file can be re-imported
         (e.target as HTMLInputElement).value = '';
+    }
+
+    // ── EV charging sessions import (.xlsx or .csv) ─────────────────────────
+    let evStatus = $state<'idle' | 'success' | 'error'>('idle');
+    let evMsg    = $state('');
+
+    async function handleEvUpload(e: Event) {
+        const input = e.target as HTMLInputElement;
+        const file = input.files?.[0];
+        if (!file) return;
+        evStatus = 'idle';
+        try {
+            let result: EvParseResult;
+            if (/\.xlsx$/i.test(file.name)) {
+                const { readSheet } = await import('read-excel-file/browser');
+                result = parseEvRows(await readSheet(file));
+            } else {
+                result = parseEvCsv(await file.text());
+            }
+            if (result.error === 'no_header') {
+                evStatus = 'error';
+                evMsg = 'Kolommen niet herkend. Verwacht: Start date, End date en Energy (kWh) (en Amount to receive).';
+                trackEvent('ev_import', { status: 'error', reason: 'no_header' });
+            } else if (result.error === 'no_data') {
+                evStatus = 'error';
+                evMsg = 'Geen geldige laadsessies gevonden in het bestand.';
+                trackEvent('ev_import', { status: 'error', reason: 'no_data' });
+            } else {
+                evStore.mergeSessions(result.sessions);
+                evStatus = 'success';
+                const range = result.dateFrom && result.dateTo ? ` (${formatDate(result.dateFrom)} – ${formatDate(result.dateTo)})` : '';
+                const skipped = result.skipped > 0 ? `, ${result.skipped} rij${result.skipped !== 1 ? 'en' : ''} overgeslagen` : '';
+                evMsg = `${result.sessionsFound} laadsessie${result.sessionsFound !== 1 ? 's' : ''} geïmporteerd${range}${skipped}.`;
+                trackEvent('ev_import', { status: 'success', sessions: result.sessionsFound });
+            }
+        } catch {
+            evStatus = 'error';
+            evMsg = 'Bestand kon niet worden verwerkt.';
+            trackEvent('ev_import', { status: 'error', reason: 'parse_failed' });
+        }
+        input.value = '';
+    }
+
+    // ── Tariff periods ──────────────────────────────────────────────────────
+    let tariffIdx = $state(0);
+    const tariff = $derived(settings.tariffs[Math.min(tariffIdx, settings.tariffs.length - 1)]);
+
+    function setTariffNumber(key: Exclude<keyof TariffSet, 'validFrom'>, raw: string) {
+        const v = parseFloat(raw.replace(',', '.'));
+        if (!isNaN(v) && v >= 0) tariff[key] = v;
+    }
+
+    function setTariffDate(value: string) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
+        const current = tariff;
+        current.validFrom = value;
+        settings.tariffs = [...settings.tariffs].sort((a, b) => a.validFrom.localeCompare(b.validFrom));
+        tariffIdx = settings.tariffs.indexOf(settings.tariffs.find((t) => t === current || t.validFrom === value)!);
+    }
+
+    function addTariffPeriod() {
+        const last = settings.tariffs[settings.tariffs.length - 1];
+        const year = Number(last.validFrom.slice(0, 4)) + 1;
+        settings.tariffs = [...settings.tariffs, { ...$state.snapshot(last), validFrom: `${year}-01-01` }];
+        tariffIdx = settings.tariffs.length - 1;
+    }
+
+    function removeTariffPeriod() {
+        if (settings.tariffs.length <= 1) return;
+        settings.tariffs = settings.tariffs.filter((t) => t !== tariff);
+        tariffIdx = Math.max(0, tariffIdx - 1);
+    }
+
+    // ── Backup ──────────────────────────────────────────────────────────────
+    let backupMsg = $state('');
+    let backupOk  = $state(true);
+
+    function downloadBackup() {
+        const blob = new Blob([createBackup()], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `stroom-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        trackEvent('backup_export');
+    }
+
+    async function handleRestore(e: Event) {
+        const input = e.target as HTMLInputElement;
+        const file = input.files?.[0];
+        if (!file) return;
+        const n = restoreBackup(await file.text());
+        input.value = '';
+        if (n === null) {
+            backupOk = false;
+            backupMsg = 'Dit is geen geldig Stroom-backupbestand.';
+            return;
+        }
+        backupOk = true;
+        backupMsg = `Backup hersteld (${n} onderdelen). De pagina wordt herladen…`;
+        trackEvent('backup_restore');
+        setTimeout(() => location.reload(), 800);
     }
 </script>
 
@@ -373,6 +480,177 @@
                     <p class="text-xs text-green-600 dark:text-green-400">✓ {uploadMsg}</p>
                 {:else if uploadStatus === 'error'}
                     <p class="text-xs text-destructive">{uploadMsg}</p>
+                {/if}
+            </div>
+        </section>
+
+        <!-- EV charging sessions -->
+        <section class="bg-card rounded-2xl border shadow-sm overflow-hidden">
+            <div class="px-4 py-3 border-b">
+                <h2 class="text-sm font-semibold text-foreground flex items-center gap-2">
+                    <EvCharger size={16} />
+                    EV-laadsessies
+                </h2>
+            </div>
+            <div class="p-4 flex flex-col gap-4">
+                <p class="text-xs text-muted-foreground">
+                    Importeer de export van je laadpaalaanbieder (.xlsx of .csv, één rij per laadsessie met start, einde, kWh en bedrag).
+                    Hiermee zie je op de EV-pagina wat je terugkreeg tegenover wat het laden je kostte.
+                </p>
+
+                {#if evStore.sessionCount > 0 && evStore.sessionRange}
+                    <div class="rounded-xl bg-green-50 border border-green-200 p-3 flex items-center justify-between gap-3">
+                        <div>
+                            <p class="text-xs font-medium text-green-700">
+                                {evStore.sessionCount} laadsessie{evStore.sessionCount !== 1 ? 's' : ''} geladen
+                            </p>
+                            <p class="text-xs text-green-600/70 mt-0.5">
+                                {formatDate(evStore.sessionRange.from)} – {formatDate(evStore.sessionRange.to)}
+                            </p>
+                        </div>
+                        <button
+                            onclick={() => { evStore.clearSessions(); evStatus = 'idle'; trackEvent('ev_clear'); }}
+                            class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-green-700 hover:bg-green-100 transition-colors"
+                        >
+                            <Trash2 size={12} />
+                            Wissen
+                        </button>
+                    </div>
+                {/if}
+
+                <label class="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-muted hover:border-primary/50 hover:bg-accent/50 transition-colors cursor-pointer text-sm font-medium text-muted-foreground hover:text-foreground">
+                    <Upload size={16} />
+                    {evStore.sessionCount > 0 ? 'Meer sessies importeren' : 'Excel- of CSV-bestand kiezen'}
+                    <input
+                        type="file"
+                        accept=".xlsx,.csv,.txt,text/csv"
+                        class="hidden"
+                        onchange={handleEvUpload}
+                    />
+                </label>
+
+                {#if evStatus === 'success'}
+                    <p class="text-xs text-green-600 dark:text-green-400">✓ {evMsg}</p>
+                {:else if evStatus === 'error'}
+                    <p class="text-xs text-destructive">{evMsg}</p>
+                {/if}
+            </div>
+        </section>
+
+        <!-- Tariff settings -->
+        <section class="bg-card rounded-2xl border shadow-sm overflow-hidden">
+            <div class="px-4 py-3 border-b flex items-center justify-between gap-2">
+                <h2 class="text-sm font-semibold text-foreground flex items-center gap-2">
+                    <Receipt size={16} />
+                    Tariefinstellingen (elektriciteit)
+                </h2>
+                <button
+                    onclick={() => { settings.tariffs = [{ ...DEFAULT_TARIFF }]; tariffIdx = 0; }}
+                    class="text-xs px-2.5 py-1 rounded-lg bg-accent hover:bg-border text-muted-foreground hover:text-foreground transition-colors"
+                >
+                    Standaard herstellen
+                </button>
+            </div>
+            <div class="p-4 flex flex-col gap-4">
+                <p class="text-xs text-muted-foreground">
+                    Hiermee berekent de app het verwachte bedrag van je maandfactuur (bedragen exclusief BTW, zoals op je factuur).
+                    De standaardwaarden komen van een Eneco-factuur (oktober 2026): pas ze aan aan je eigen tariefkaart.
+                    Netto- en accijnstarieven wijzigen vaak op 1 januari: voeg dan een nieuwe periode toe.
+                </p>
+
+                <div class="flex items-center gap-1 flex-wrap">
+                    {#each settings.tariffs as t, i}
+                        <button
+                            onclick={() => (tariffIdx = i)}
+                            class="text-xs font-medium px-2.5 py-1 rounded-lg transition-colors
+                                {tariff === t ? 'bg-foreground text-background' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}"
+                        >{formatDate(t.validFrom)}</button>
+                    {/each}
+                    <button
+                        onclick={addTariffPeriod}
+                        class="p-1.5 rounded-lg bg-accent hover:bg-border text-muted-foreground hover:text-foreground transition-colors"
+                        aria-label="Periode toevoegen"
+                    ><Plus size={14} /></button>
+                </div>
+
+                <label class="flex items-center justify-between gap-3 text-sm">
+                    <span class="text-foreground">Geldig vanaf</span>
+                    <input
+                        type="date"
+                        value={tariff.validFrom}
+                        onchange={(e) => setTariffDate(e.currentTarget.value)}
+                        class="rounded-lg border bg-background px-2 py-1 text-sm"
+                    />
+                </label>
+
+                {#each ['Energiekost', 'Nettarieven', 'Heffingen', 'BTW'] as group}
+                    <div class="border-t pt-3 flex flex-col gap-2">
+                        <p class="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{group}</p>
+                        {#each TARIFF_FIELDS.filter((f) => f.group === group) as f}
+                            <label class="flex items-center justify-between gap-3 text-sm">
+                                <span class="text-foreground">{f.label}</span>
+                                <span class="flex items-center gap-2">
+                                    <input
+                                        type="number"
+                                        inputmode="decimal"
+                                        step={f.step}
+                                        min="0"
+                                        value={tariff[f.key]}
+                                        onchange={(e) => setTariffNumber(f.key, e.currentTarget.value)}
+                                        class="w-24 rounded-lg border bg-background px-2 py-1 text-sm text-right tabular-nums"
+                                    />
+                                    <span class="text-xs text-muted-foreground w-20">{f.unit}</span>
+                                </span>
+                            </label>
+                        {/each}
+                    </div>
+                {/each}
+
+                <p class="text-xs text-muted-foreground">
+                    <strong>Marge op spotprijs</strong>: laat op 0 staan tot je op de EV-pagina je factuur controleert, daar kan je ze laten berekenen uit je factuur.
+                </p>
+
+                {#if settings.tariffs.length > 1}
+                    <button
+                        onclick={removeTariffPeriod}
+                        class="self-start flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-destructive hover:bg-destructive/10 transition-colors"
+                    >
+                        <Trash2 size={12} />
+                        Deze periode verwijderen
+                    </button>
+                {/if}
+            </div>
+        </section>
+
+        <!-- Backup -->
+        <section class="bg-card rounded-2xl border shadow-sm overflow-hidden">
+            <div class="px-4 py-3 border-b">
+                <h2 class="text-sm font-semibold text-foreground flex items-center gap-2">
+                    <Download size={16} />
+                    Back-up
+                </h2>
+            </div>
+            <div class="p-4 flex flex-col gap-3">
+                <p class="text-xs text-muted-foreground">
+                    Je gegevens (instellingen, verbruik, laadsessies en bevestigde bedragen) staan alleen op dit toestel.
+                    Maak een back-up om ze te bewaren of naar een ander toestel te verhuizen.
+                </p>
+                <div class="flex flex-wrap gap-2">
+                    <button
+                        onclick={downloadBackup}
+                        class="flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium bg-accent text-accent-foreground hover:bg-border transition-colors"
+                    >
+                        <Download size={14} />
+                        Back-up downloaden
+                    </button>
+                    <label class="flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium bg-accent text-accent-foreground hover:bg-border transition-colors cursor-pointer">
+                        <Upload size={14} />
+                        Back-up herstellen
+                        <input type="file" accept=".json,application/json" class="hidden" onchange={handleRestore} />
+                    </label>
+                </div>
+                {#if backupMsg}
+                    <p class="text-xs {backupOk ? 'text-green-600' : 'text-destructive'}">{backupMsg}</p>
                 {/if}
             </div>
         </section>
