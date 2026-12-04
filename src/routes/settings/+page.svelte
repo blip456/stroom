@@ -6,10 +6,12 @@
     import { parseFluviusCsv } from '$lib/fluviusParser.js';
     import { evStore } from '$lib/evStore.svelte.js';
     import { parseEvRows, parseEvCsv, type EvParseResult } from '$lib/evParser.js';
-    import { TARIFF_FIELDS, DEFAULT_TARIFF, type TariffSet } from '$lib/tariffs.js';
+    import { TARIFF_FIELDS, DEFAULT_TARIFF, supplierPriceCent, tariffFor, type TariffSet } from '$lib/tariffs.js';
+    import { marginalCostPerKwh } from '$lib/evCosts.js';
+    import { formulaError } from '$lib/formula.js';
     import { createBackup, restoreBackup } from '$lib/backup.js';
     import { subscribeToPush, unsubscribeFromPush, getNotificationPermission } from '$lib/notifications.js';
-    import { formatEuroPrice, ALERT_NAMES } from '$lib/priceUtils.js';
+    import { formatEuroPrice, getTodayBelgian, ALERT_NAMES } from '$lib/priceUtils.js';
     import { trackEvent } from '$lib/analytics.js';
     import Seo from '$lib/components/Seo.svelte';
 
@@ -166,14 +168,22 @@
         input.value = '';
     }
 
+    // Full cost per kWh (incl. all per-kWh tariff parts and VAT) for a spot threshold,
+    // using the tariff valid today — shown in brackets next to each threshold.
+    const todayTariff = $derived(tariffFor(getTodayBelgian().slice(0, 7), settings.tariffs));
+    const fullCost = (spotCent: number) => formatEuroPrice(marginalCostPerKwh(spotCent, todayTariff) * 100);
+
     // ── Tariff periods ──────────────────────────────────────────────────────
     let tariffIdx = $state(0);
     const tariff = $derived(settings.tariffs[Math.min(tariffIdx, settings.tariffs.length - 1)]);
 
-    function setTariffNumber(key: Exclude<keyof TariffSet, 'validFrom'>, raw: string) {
+    function setTariffNumber(key: Exclude<keyof TariffSet, 'validFrom' | 'spotFormula'>, raw: string) {
         const v = parseFloat(raw.replace(',', '.'));
         if (!isNaN(v) && v >= 0) tariff[key] = v;
     }
+
+    const formulaErr = $derived(formulaError(tariff.spotFormula));
+    const formulaExample = $derived(formulaErr ? null : supplierPriceCent(tariff, 17.46));
 
     function setTariffDate(value: string) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
@@ -353,18 +363,21 @@
                             <span class="w-2 h-2 rounded-full bg-green-500"></span>
                             Groen — {ALERT_NAMES.green.toLowerCase()}
                         </div>
-                        <div class="flex items-center gap-1">
-                            <button
-                                onclick={() => { settings.earn = clamp(settings.earn - 1, -100, settings.nearFree - 1); settings.save(); }}
-                                class="w-7 h-7 rounded-lg bg-accent hover:bg-border flex items-center justify-center text-sm font-bold transition-colors"
-                            >−</button>
-                            <span class="text-sm font-mono w-24 text-center tabular-nums">
-                                ≤ {formatEuroPrice(settings.earn)}
-                            </span>
-                            <button
-                                onclick={() => { settings.earn = clamp(settings.earn + 1, -100, settings.nearFree - 1); settings.save(); }}
-                                class="w-7 h-7 rounded-lg bg-accent hover:bg-border flex items-center justify-center text-sm font-bold transition-colors"
-                            >+</button>
+                        <div class="flex flex-col items-end gap-0.5">
+                            <div class="flex items-center gap-1">
+                                <button
+                                    onclick={() => { settings.earn = clamp(settings.earn - 1, -100, settings.nearFree - 1); settings.save(); }}
+                                    class="w-7 h-7 rounded-lg bg-accent hover:bg-border flex items-center justify-center text-sm font-bold transition-colors"
+                                >−</button>
+                                <span class="text-sm font-mono w-24 text-center tabular-nums">
+                                    ≤ {formatEuroPrice(settings.earn)}
+                                </span>
+                                <button
+                                    onclick={() => { settings.earn = clamp(settings.earn + 1, -100, settings.nearFree - 1); settings.save(); }}
+                                    class="w-7 h-7 rounded-lg bg-accent hover:bg-border flex items-center justify-center text-sm font-bold transition-colors"
+                                >+</button>
+                            </div>
+                            <span class="text-[11px] text-muted-foreground tabular-nums" title="Volledige kost per kWh incl. BTW, groene stroom, WKK, afnametarief en accijns">({fullCost(settings.earn)} incl. alles)</span>
                         </div>
                     </div>
                     <p class="text-xs text-muted-foreground">Prijs is negatief genoeg dat u effectief geld verdient.</p>
@@ -379,18 +392,21 @@
                             <span class="w-2 h-2 rounded-full bg-blue-500"></span>
                             Blauw — {ALERT_NAMES.blue.toLowerCase()}
                         </div>
-                        <div class="flex items-center gap-1">
-                            <button
-                                onclick={() => { settings.nearFree = clamp(settings.nearFree - 1, settings.earn + 1, settings.cheap - 1); settings.save(); }}
-                                class="w-7 h-7 rounded-lg bg-accent hover:bg-border flex items-center justify-center text-sm font-bold transition-colors"
-                            >−</button>
-                            <span class="text-sm font-mono w-24 text-center tabular-nums">
-                                ≤ {formatEuroPrice(settings.nearFree)}
-                            </span>
-                            <button
-                                onclick={() => { settings.nearFree = clamp(settings.nearFree + 1, settings.earn + 1, settings.cheap - 1); settings.save(); }}
-                                class="w-7 h-7 rounded-lg bg-accent hover:bg-border flex items-center justify-center text-sm font-bold transition-colors"
-                            >+</button>
+                        <div class="flex flex-col items-end gap-0.5">
+                            <div class="flex items-center gap-1">
+                                <button
+                                    onclick={() => { settings.nearFree = clamp(settings.nearFree - 1, settings.earn + 1, settings.cheap - 1); settings.save(); }}
+                                    class="w-7 h-7 rounded-lg bg-accent hover:bg-border flex items-center justify-center text-sm font-bold transition-colors"
+                                >−</button>
+                                <span class="text-sm font-mono w-24 text-center tabular-nums">
+                                    ≤ {formatEuroPrice(settings.nearFree)}
+                                </span>
+                                <button
+                                    onclick={() => { settings.nearFree = clamp(settings.nearFree + 1, settings.earn + 1, settings.cheap - 1); settings.save(); }}
+                                    class="w-7 h-7 rounded-lg bg-accent hover:bg-border flex items-center justify-center text-sm font-bold transition-colors"
+                                >+</button>
+                            </div>
+                            <span class="text-[11px] text-muted-foreground tabular-nums" title="Volledige kost per kWh incl. BTW, groene stroom, WKK, afnametarief en accijns">({fullCost(settings.nearFree)} incl. alles)</span>
                         </div>
                     </div>
                     <p class="text-xs text-muted-foreground">Prijs is (bijna) gratis, maar nog niet negatief genoeg om geld te verdienen.</p>
@@ -405,18 +421,21 @@
                             <span class="w-2 h-2 rounded-full bg-amber-500"></span>
                             Oranje — {ALERT_NAMES.amber.toLowerCase()}
                         </div>
-                        <div class="flex items-center gap-1">
-                            <button
-                                onclick={() => { settings.cheap = clamp(settings.cheap - 1, settings.nearFree + 1, 200); settings.save(); }}
-                                class="w-7 h-7 rounded-lg bg-accent hover:bg-border flex items-center justify-center text-sm font-bold transition-colors"
-                            >−</button>
-                            <span class="text-sm font-mono w-24 text-center tabular-nums">
-                                ≤ {formatEuroPrice(settings.cheap)}
-                            </span>
-                            <button
-                                onclick={() => { settings.cheap = clamp(settings.cheap + 1, settings.nearFree + 1, 200); settings.save(); }}
-                                class="w-7 h-7 rounded-lg bg-accent hover:bg-border flex items-center justify-center text-sm font-bold transition-colors"
-                            >+</button>
+                        <div class="flex flex-col items-end gap-0.5">
+                            <div class="flex items-center gap-1">
+                                <button
+                                    onclick={() => { settings.cheap = clamp(settings.cheap - 1, settings.nearFree + 1, 200); settings.save(); }}
+                                    class="w-7 h-7 rounded-lg bg-accent hover:bg-border flex items-center justify-center text-sm font-bold transition-colors"
+                                >−</button>
+                                <span class="text-sm font-mono w-24 text-center tabular-nums">
+                                    ≤ {formatEuroPrice(settings.cheap)}
+                                </span>
+                                <button
+                                    onclick={() => { settings.cheap = clamp(settings.cheap + 1, settings.nearFree + 1, 200); settings.save(); }}
+                                    class="w-7 h-7 rounded-lg bg-accent hover:bg-border flex items-center justify-center text-sm font-bold transition-colors"
+                                >+</button>
+                            </div>
+                            <span class="text-[11px] text-muted-foreground tabular-nums" title="Volledige kost per kWh incl. BTW, groene stroom, WKK, afnametarief en accijns">({fullCost(settings.cheap)} incl. alles)</span>
                         </div>
                     </div>
                     <p class="text-xs text-muted-foreground">Prijs is positief maar nog goedkoop genoeg om voordelig te zijn.</p>
@@ -586,6 +605,33 @@
                 {#each ['Energiekost', 'Nettarieven', 'Heffingen', 'BTW'] as group}
                     <div class="border-t pt-3 flex flex-col gap-2">
                         <p class="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{group}</p>
+                        {#if group === 'Energiekost'}
+                            <div class="flex flex-col gap-1">
+                                <label class="flex flex-col gap-1 text-sm">
+                                    <span class="text-foreground">Prijsformule spotprijs <span class="text-xs text-muted-foreground">(¢/kWh excl. BTW)</span></span>
+                                    <input
+                                        type="text"
+                                        spellcheck="false"
+                                        autocomplete="off"
+                                        value={tariff.spotFormula}
+                                        oninput={(e) => (tariff.spotFormula = e.currentTarget.value)}
+                                        class="w-full rounded-lg border bg-background px-2 py-1.5 text-sm font-mono
+                                            {formulaErr ? 'border-destructive' : ''}"
+                                    />
+                                </label>
+                                {#if formulaErr}
+                                    <p class="text-xs text-destructive">{formulaErr}. Zolang de formule ongeldig is, wordt de standaardformule gebruikt.</p>
+                                {:else if formulaExample !== null}
+                                    <p class="text-xs text-muted-foreground">Voorbeeld: spotprijs 17,46 ¢/kWh (BELPEX 174,6 €/MWh) → {formulaExample.toFixed(4)} ¢/kWh.</p>
+                                {/if}
+                                <p class="text-xs text-muted-foreground">
+                                    Variabelen: <code>BELPEX</code> (€/MWh, zoals op de tariefkaart) en <code>spot</code> (¢/kWh = BELPEX ÷ 10).
+                                    Operatoren <code>+ - * / ^ ( )</code>, functies <code>max(a; b)</code>, <code>min(a; b)</code>, <code>abs(x)</code>, <code>round(x)</code>; komma of punt als decimaal.
+                                    Tariefkaart Eneco: <em>(0,102 × BELPEX-H + 1) × 1,06</em> → vul <code>0,102 * BELPEX + 1</code> in: de × 1,06 is de BTW, die staat hieronder apart.
+                                    Verandert je tariefkaart, voeg dan een nieuwe periode toe.
+                                </p>
+                            </div>
+                        {/if}
                         {#each TARIFF_FIELDS.filter((f) => f.group === group) as f}
                             <label class="flex items-center justify-between gap-3 text-sm">
                                 <span class="text-foreground">{f.label}</span>
@@ -605,10 +651,6 @@
                         {/each}
                     </div>
                 {/each}
-
-                <p class="text-xs text-muted-foreground">
-                    <strong>Marge op spotprijs</strong>: laat op 0 staan tot je op de Controle-pagina je factuur controleert, daar kan je ze laten berekenen uit je factuur.
-                </p>
 
                 {#if settings.tariffs.length > 1}
                     <button

@@ -1,6 +1,6 @@
 import type { HourlyMeterData, HourlyPrice } from './types.js';
 import type { EvSession } from './evParser.js';
-import { tariffFor, type TariffSet } from './tariffs.js';
+import { tariffFor, supplierPriceCent, type TariffSet } from './tariffs.js';
 
 /** date (YYYY-MM-DD) → 24 hourly kWh values (index = local hour). */
 export type EvHourly = Record<string, number[]>;
@@ -193,7 +193,7 @@ export function computeMonthInvoice(
     const dim = daysInMonth(month);
     const prorata = dim / daysInYear(month);
 
-    let kwh = 0, injection = 0, spotCost = 0, pricedKwh = 0, margin = 0, credit = 0;
+    let kwh = 0, injection = 0, spotCost = 0, pricedKwh = 0, supplierCost = 0, credit = 0;
     let daysWithData = 0, missingHours = 0;
 
     for (let d = 1; d <= dim; d++) {
@@ -208,7 +208,7 @@ export function computeMonthInvoice(
             const cent = byHour.get(m.hour);
             if (cent === undefined) { missingHours++; continue; }
             spotCost += (m.consumptionKwh * cent) / 100;
-            margin += (m.consumptionKwh * tariff.supplierMarginCent) / 100;
+            supplierCost += (m.consumptionKwh * supplierPriceCent(tariff, cent)) / 100;
             pricedKwh += m.consumptionKwh;
             credit += (m.injectionKwh * cent) / 100;
         }
@@ -220,10 +220,10 @@ export function computeMonthInvoice(
     const unpricedKwh = kwh - pricedKwh;
     if (unpricedKwh > 0 && pricedKwh > 0) {
         spotCost += (unpricedKwh * spotCost) / pricedKwh;
-        margin += (unpricedKwh * tariff.supplierMarginCent) / 100;
+        supplierCost += (unpricedKwh * supplierCost) / pricedKwh;
     }
 
-    const energyVariable = spotCost + margin;
+    const energyVariable = supplierCost;
     const injectionCredit = -credit;
     const fixedFee = tariff.fixedFeeYear * prorata;
     const green = (kwh * tariff.greenCertCent) / 100;
@@ -270,7 +270,7 @@ export interface EvMonth {
 
 /** EUR per kWh at the given spot price for the per-kWh parts of the tariff, incl. VAT. */
 export function marginalCostPerKwh(spotCent: number, t: TariffSet): number {
-    const cent = spotCent + t.supplierMarginCent + t.greenCertCent + t.wkkCent + t.afnameCent + t.exciseCent;
+    const cent = supplierPriceCent(t, spotCent) + t.greenCertCent + t.wkkCent + t.afnameCent + t.exciseCent;
     return (cent / 100) * (1 + t.vatPct / 100);
 }
 

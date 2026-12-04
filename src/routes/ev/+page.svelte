@@ -30,6 +30,7 @@
                 reimbursedEff: reimbursed,
                 diff: reimbursed - r.ownCost,
                 rate: r.kwh > 0 ? reimbursed / r.kwh : 0,
+                ownRate: r.kwh > 0 ? r.ownCost / r.kwh : 0,
                 confirmed: evStore.reimbursed[r.month]?.confirmed ?? false
             };
         })
@@ -38,7 +39,11 @@
     const totals = $derived.by(() => {
         let kwh = 0, reimbursed = 0, ownCost = 0;
         for (const r of rows) { kwh += r.kwh; reimbursed += r.reimbursedEff; ownCost += r.ownCost; }
-        return { kwh, reimbursed, ownCost, diff: reimbursed - ownCost, rate: kwh > 0 ? reimbursed / kwh : 0 };
+        return {
+            kwh, reimbursed, ownCost, diff: reimbursed - ownCost,
+            rate: kwh > 0 ? reimbursed / kwh : 0,
+            ownRate: kwh > 0 ? ownCost / kwh : 0
+        };
     });
     const verdict = $derived(
         Math.abs(totals.diff) < BREAK_EVEN_EUR ? 'even' : totals.diff > 0 ? 'gain' : 'loss'
@@ -48,6 +53,9 @@
         rows.map((r) => ({ label: monthLabel(r.month), kwh: r.kwh, reimbursed: r.reimbursedEff, ownCost: r.ownCost }))
     );
     const tableRows = $derived([...rows].reverse());
+
+    /** €/kWh as cents with 2 decimals, e.g. 32.20 */
+    const fmtRate = (v: number) => (v * 100).toFixed(2);
 
     let showKwh = $state(true);
     let showReimbursed = $state(true);
@@ -105,7 +113,7 @@
                     </p>
                     <p class="text-xs text-muted-foreground mt-1">
                         {fmtEur(totals.reimbursed)} terugbetaald tegenover {fmtEur(totals.ownCost)} eigen kost
-                        · {(totals.rate * 100).toFixed(1)} ¢/kWh terug
+                        · {fmtRate(totals.rate)} ¢/kWh terug
                     </p>
                 </div>
                 <span class="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border
@@ -160,9 +168,10 @@
                                 <th class="text-left font-medium pl-3 pr-1.5 py-2">Maand</th>
                                 <th class="font-medium px-1.5 py-2">kWh</th>
                                 <th class="font-medium px-1.5 py-2" title="Terugbetaald">Terug</th>
+                                <th class="font-medium px-1.5 py-2" title="Wat je per kWh terugbetaald krijgt">¢/kWh terug</th>
                                 <th class="font-medium px-1.5 py-2" title="Eigen kost">Kost</th>
-                                <th class="font-medium px-1.5 py-2">Verschil</th>
-                                <th class="hidden sm:table-cell font-medium pl-1.5 pr-3 py-2" title="Terugbetaling per kWh">¢/kWh</th>
+                                <th class="font-medium px-1.5 py-2" title="Wat het je per kWh zelf kost (incl. BTW)">¢/kWh kost</th>
+                                <th class="font-medium pl-1.5 pr-3 py-2">Verschil</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -173,11 +182,12 @@
                                     </td>
                                     <td class="px-1.5 py-2">{r.kwh.toFixed(1)}</td>
                                     <td class="px-1.5 py-2">{fmtEur(r.reimbursedEff)}</td>
+                                    <td class="px-1.5 py-2 text-muted-foreground">{fmtRate(r.rate)}</td>
                                     <td class="px-1.5 py-2">{fmtEur(r.ownCost)}</td>
+                                    <td class="px-1.5 py-2 text-muted-foreground">{fmtRate(r.ownRate)}</td>
                                     <td class="pl-1.5 pr-3 py-2 font-semibold {r.diff >= 0 ? 'text-green-600' : 'text-red-600'}">
                                         {r.diff > 0 ? '+' : ''}{fmtEur(r.diff)}
                                     </td>
-                                    <td class="hidden sm:table-cell pl-1.5 pr-3 py-2 text-muted-foreground">{(r.rate * 100).toFixed(1)}</td>
                                 </tr>
                             {/each}
                         </tbody>
@@ -186,17 +196,18 @@
                                 <td class="text-left pl-3 pr-1.5 py-2">Totaal</td>
                                 <td class="px-1.5 py-2">{totals.kwh.toFixed(1)}</td>
                                 <td class="px-1.5 py-2">{fmtEur(totals.reimbursed)}</td>
+                                <td class="px-1.5 py-2">{fmtRate(totals.rate)}</td>
                                 <td class="px-1.5 py-2">{fmtEur(totals.ownCost)}</td>
-                                <td class="px-1.5 py-2 {totals.diff >= 0 ? 'text-green-600' : 'text-red-600'}">
+                                <td class="px-1.5 py-2">{fmtRate(totals.ownRate)}</td>
+                                <td class="pl-1.5 pr-3 py-2 {totals.diff >= 0 ? 'text-green-600' : 'text-red-600'}">
                                     {totals.diff > 0 ? '+' : ''}{fmtEur(totals.diff)}
                                 </td>
-                                <td class="hidden sm:table-cell pl-1.5 pr-3 py-2">{(totals.rate * 100).toFixed(1)}</td>
                             </tr>
                         </tfoot>
                     </table>
                 </div>
                 <p class="px-4 py-3 border-t text-[11px] text-muted-foreground leading-relaxed">
-                    <strong>Eigen kost</strong> = kWh per laaduur × (spotprijs van dat uur + marge, groene stroom, WKK, afnametarief en accijns) incl. BTW.
+                    <strong>Eigen kost</strong> = kWh per laaduur × (energieprijs van dat uur volgens je prijsformule, groene stroom, WKK, afnametarief en accijns) incl. BTW. <strong>¢/kWh terug</strong> is wat je per kWh terugbetaald krijgt, <strong>¢/kWh kost</strong> wat het je zelf per kWh kost.
                     Vaste vergoedingen en het capaciteitstarief zijn niet meegerekend. De uren zijn geschat uit je laadsessies en je Fluvius-verbruik.
                     Sessies horen bij de maand waarin ze eindigen. Een <span class="text-amber-600">*</span> betekent dat voor sommige uren de prijs nog ontbreekt.
                 </p>

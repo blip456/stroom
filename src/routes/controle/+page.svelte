@@ -38,7 +38,6 @@
     type Tab = 'factuur' | 'terugbetaling';
     let tab = $state<Tab>('factuur');
     let expanded = $state<string | null>(null);
-    let calibInput = $state('');
 
     const invoiceRows = $derived.by(() => {
         const months = new Set<string>();
@@ -85,15 +84,6 @@
         const v = parseFloat(raw.replace(',', '.'));
         evStore.setInvoice(month, { peakKw: isNaN(v) ? null : v });
     }
-    function applyMargin(month: string, spotAvgCent: number) {
-        const target = parseFloat(calibInput.replace(',', '.'));
-        if (isNaN(target)) return;
-        const t = tariffFor(month, settings.tariffs);
-        t.supplierMarginCent = Math.max(0, Math.round((target - spotAvgCent) * 100) / 100);
-        calibInput = '';
-        trackEvent('ev_calibrate_margin');
-    }
-
     function setReimbursedAmount(month: string, raw: string) {
         evStore.setReimbursed(month, { amount: parseAmount(raw) });
     }
@@ -104,7 +94,6 @@
 
     function toggleExpanded(month: string) {
         expanded = expanded === month ? null : month;
-        calibInput = '';
     }
 </script>
 
@@ -239,29 +228,6 @@
                                                         (hier: {r.billed.months} {r.billed.months === 1 ? 'maand' : 'maanden'} data{#if r.billed.monthPeak !== null}, piek deze maand {r.billed.monthPeak.toFixed(2)} kW{/if}).
                                                         {#if r.billed.months < 12}Met minder dan 12 maanden data is dit een schatting: vul het gefactureerde vermogen van je factuur in als het afwijkt.{/if}
                                                     </p>
-
-                                                    <div class="mt-3 border-t pt-3">
-                                                        <p class="text-muted-foreground mb-1.5">
-                                                            Marge berekenen: vul de gemiddelde energieprijs van je factuur in (de lijn "Verbruik", ¢/kWh).
-                                                        </p>
-                                                        <div class="flex items-center gap-2">
-                                                            <input
-                                                                type="number" inputmode="decimal" step="0.01" min="0"
-                                                                placeholder="bv. 20,16"
-                                                                bind:value={calibInput}
-                                                                class="w-24 rounded-lg border bg-background px-2 py-1 text-right"
-                                                            />
-                                                            {#if calibInput !== '' && !isNaN(parseFloat(String(calibInput)))}
-                                                                <span class="text-muted-foreground">
-                                                                    marge = {(parseFloat(String(calibInput)) - r.inv.spotAvgCent).toFixed(2)} ¢/kWh
-                                                                </span>
-                                                                <button
-                                                                    onclick={() => applyMargin(r.month, r.inv.spotAvgCent)}
-                                                                    class="px-2 py-1 rounded-lg bg-foreground text-background font-medium hover:opacity-90"
-                                                                >Gebruik</button>
-                                                            {/if}
-                                                        </div>
-                                                    </div>
                                                 </td>
                                             </tr>
                                         {/if}

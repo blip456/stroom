@@ -3,6 +3,8 @@ import { parseEvRows, parseEvCsv } from '../evParser.js';
 import { allocateSession, buildEvHourly, computeEvMonths, billedPeak, computeMonthInvoice, withoutEv } from '../evCosts.js';
 import { DEFAULT_TARIFF, tariffFor, normalizeTariffs } from '../tariffs.js';
 import { parseFluviusCsv } from '../fluviusParser.js';
+import { compileSpotFormula, formulaError } from '../formula.js';
+import { supplierPriceCent } from '../tariffs.js';
 import type { HourlyMeterData, HourlyPrice } from '../types.js';
 
 const HEADER = ['ID ', 'Start date', 'End date', 'Location', 'Customer', 'Card', 'Energy (kWh)', 'Amount to receive'];
@@ -91,15 +93,16 @@ describe('allocateSession', () => {
 });
 
 describe('computeMonthInvoice (October 2026 Eneco invoice)', () => {
-    // 567.69 kWh at an average energy price of 20.16 c/kWh, peak 9.22 kW.
+    // 567.69 kWh at a raw spot of 18.787 c/kWh: Eneco bills spot x 1.02 + 1.00 c = 20.16 c/kWh, peak 9.22 kW.
     const meter = { '2026-10-15': [{ hour: 3, consumptionKwh: 567.69, injectionKwh: 0 }] };
     const prices: Record<string, HourlyPrice[]> = {
-        '2026-10-15': [{ hour: 3, eurMWh: 201.6, centPerKwh: 20.16, alertLevel: 'red', isoTimestamp: '' }]
+        '2026-10-15': [{ hour: 3, eurMWh: 187.87, centPerKwh: 18.787, alertLevel: 'red', isoTimestamp: '' }]
     };
     const inv = computeMonthInvoice('2026-10', meter, prices, DEFAULT_TARIFF, 9.22);
 
     it('reproduces the invoice sections within pro-rata rounding', () => {
         expect(inv.kwh).toBeCloseTo(567.69, 2);
+        expect(inv.energyVariable).toBeCloseTo(114.46, 1);
         expect(inv.energy).toBeCloseTo(130.63, 0);
         expect(inv.net).toBeCloseTo(76.91, 0);
         expect(inv.levies).toBeCloseTo(26.11, 1);
@@ -122,8 +125,8 @@ describe('computeEvMonths', () => {
         const [row] = computeEvMonths([s], {}, prices, [DEFAULT_TARIFF]);
         expect(row.month).toBe('2026-11');
         expect(row.reimbursed).toBeCloseTo(3.2);
-        // (10 + 1.09 + 0.35 + 5.54 + 4.60) c = 21.58 c, x 1.06, x 10 kWh
-        expect(row.ownCost).toBeCloseTo(0.2158 * 1.06 * 10, 4);
+        // (10 x 1.02 + 1 + 1.09 + 0.35 + 5.54 + 4.60) c = 22.78 c, x 1.06, x 10 kWh
+        expect(row.ownCost).toBeCloseTo(0.2278 * 1.06 * 10, 4);
         expect(row.isComplete).toBe(true);
     });
 });
@@ -139,6 +142,12 @@ describe('tariffs', () => {
     it('normalizes junk to a single default set', () => {
         expect(normalizeTariffs(null)).toHaveLength(1);
         expect(normalizeTariffs([{ validFrom: 'bad', vatPct: 'x' }])[0].vatPct).toBe(6);
+    });
+    it('upgrades legacy sets to a formula', () => {
+        expect(normalizeTariffs([{ validFrom: '2026-01-01', supplierMarginCent: 0 }])[0].spotFormula).toBe(DEFAULT_TARIFF.spotFormula);
+        expect(normalizeTariffs([{ validFrom: '2026-01-01', supplierMarginCent: 1.37 }])[0].spotFormula).toBe('spot + 1.37');
+        expect(normalizeTariffs([{ validFrom: '2026-01-01', spotFactor: 1.02, supplierMarginCent: 1 }])[0].spotFormula).toBe('1.02 * spot + 1');
+        expect(normalizeTariffs([{ validFrom: '2026-01-01', spotFormula: 'spot * 2' }])[0].spotFormula).toBe('spot * 2');
     });
 });
 
@@ -178,10 +187,40 @@ describe('computeMonthInvoice with unpriced hours', () => {
         const prices: Record<string, HourlyPrice[]> = {
             '2026-10-01': [{ hour: 1, eurMWh: 100, centPerKwh: 10, alertLevel: 'amber', isoTimestamp: '' }]
         };
-        const inv = computeMonthInvoice('2026-10', meter, prices, { ...DEFAULT_TARIFF, supplierMarginCent: 1 }, 5);
+        const inv = computeMonthInvoice('2026-10', meter, prices, { ...DEFAULT_TARIFF, spotFormula: 'spot + 1' }, 5);
         // 20 kWh × (10 + 1) c = 2.20 €, not 1.10 €
         expect(inv.energyVariable).toBeCloseTo(2.2, 5);
         expect(inv.spotAvgCent).toBeCloseTo(10, 5);
         expect(inv.isComplete).toBe(false);
+    });
+});
+
+describe('spot price formula', () => {
+    const f = (src: string, spotCent: number) => compileSpotFormula(src)!(spotCent);
+
+    it('evaluates the Eneco rate card formula in €/MWh with comma decimals', () => {
+        expect(f('0,102 * BELPEX + 1', 17.46)).toBeCloseTo(18.8092, 4);
+        expect(f('(0,102 × BELPEX-H + 1)', 17.46)).toBeCloseTo(18.8092, 4);
+        expect(supplierPriceCent(DEFAULT_TARIFF, 1.905)).toBeCloseTo(2.9431, 4);
+    });
+    it('supports spot in ¢/kWh, precedence, unary minus, power and functions', () => {
+        expect(f('1.02 * spot + 1', 10)).toBeCloseTo(11.2, 6);
+        expect(f('2 + 3 * 4', 0)).toBe(14);
+        expect(f('-(2 + 3) * 2', 0)).toBe(-10);
+        expect(f('2 ^ 3 ^ 1', 0)).toBe(8);
+        expect(f('max(spot * 1,1; 5) + min(1; 2)', 10)).toBeCloseTo(12, 6);
+        expect(f('max(spot; 0)', -3)).toBe(0);
+    });
+    it('rejects bad input without evaluating code', () => {
+        expect(compileSpotFormula('process.exit()')).toBeNull();
+        expect(compileSpotFormula('spot +')).toBeNull();
+        expect(compileSpotFormula('foo * 2')).toBeNull();
+        expect(compileSpotFormula('(1 + 2')).toBeNull();
+        expect(compileSpotFormula('1 / 0')).toBeNull();
+        expect(formulaError('spot * 2')).toBeNull();
+        expect(formulaError('spot *')).not.toBeNull();
+    });
+    it('falls back to the default formula when the saved one is invalid', () => {
+        expect(supplierPriceCent({ ...DEFAULT_TARIFF, spotFormula: 'nonsense(' }, 17.46)).toBeCloseTo(18.8092, 4);
     });
 });

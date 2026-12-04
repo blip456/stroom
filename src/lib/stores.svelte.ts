@@ -12,6 +12,7 @@ class Settings {
     notificationsEnabled = $state(false);
     windowHours = $state(3); // cheapest-window planner block duration (1–4)
     includeEv = $state(true); // false → EV charging is removed from consumption views
+    fullCost = $state(false); // true → home page shows the all-in price per kWh incl. VAT instead of the raw spot price
     tariffs = $state<TariffSet[]>([{ ...DEFAULT_TARIFF }]);
 
     load() {
@@ -34,6 +35,7 @@ class Settings {
             if (typeof data.windowHours === 'number' && data.windowHours >= 1 && data.windowHours <= 4)
                 this.windowHours = data.windowHours;
             if (typeof data.includeEv === 'boolean') this.includeEv = data.includeEv;
+            if (typeof data.fullCost === 'boolean') this.fullCost = data.fullCost;
             if (Array.isArray(data.tariffs)) this.tariffs = normalizeTariffs(data.tariffs);
         } catch {}
     }
@@ -49,6 +51,7 @@ class Settings {
                 notificationsEnabled: this.notificationsEnabled,
                 windowHours: this.windowHours,
                 includeEv: this.includeEv,
+                fullCost: this.fullCost,
                 tariffs: $state.snapshot(this.tariffs)
             })
         );
