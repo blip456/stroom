@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseEvRows, parseEvCsv } from '../evParser.js';
-import { allocateSession, buildEvHourly, computeEvMonths, computeMonthInvoice, withoutEv } from '../evCosts.js';
+import { allocateSession, buildEvHourly, computeEvMonths, billedPeak, computeMonthInvoice, withoutEv } from '../evCosts.js';
 import { DEFAULT_TARIFF, tariffFor, normalizeTariffs } from '../tariffs.js';
 import { parseFluviusCsv } from '../fluviusParser.js';
 import type { HourlyMeterData, HourlyPrice } from '../types.js';
@@ -150,5 +150,38 @@ describe('fluvius peaks', () => {
         const r = parseFluviusCsv(csv);
         expect(r.peaks['2026-10-01']).toBeCloseTo(9.22, 2);
         expect(r.data['2026-10-01'][0].consumptionKwh).toBeCloseTo(2.805, 3);
+    });
+});
+
+describe('billedPeak', () => {
+    it('averages the monthly peaks of the trailing 12 months, not the month itself', () => {
+        const peaks = { '2026-08-03': 6, '2026-08-20': 8, '2026-09-10': 7, '2026-10-05': 12, '2026-10-06': 4, '2025-09-01': 100 };
+        const r = billedPeak(peaks, '2026-10');
+        // Aug 8, Sep 7, Oct 12 → 9; Sep 2025 falls outside the 12-month window
+        expect(r.kw).toBeCloseTo(9, 5);
+        expect(r.months).toBe(3);
+        expect(r.monthPeak).toBe(12);
+    });
+    it('returns null without data', () => {
+        expect(billedPeak({}, '2026-10')).toEqual({ kw: null, months: 0, monthPeak: null });
+    });
+});
+
+describe('computeMonthInvoice with unpriced hours', () => {
+    it('values hours without a price at the month average instead of dropping them', () => {
+        const meter = {
+            '2026-10-01': [
+                { hour: 1, consumptionKwh: 10, injectionKwh: 0 },
+                { hour: 2, consumptionKwh: 10, injectionKwh: 0 }
+            ]
+        };
+        const prices: Record<string, HourlyPrice[]> = {
+            '2026-10-01': [{ hour: 1, eurMWh: 100, centPerKwh: 10, alertLevel: 'amber', isoTimestamp: '' }]
+        };
+        const inv = computeMonthInvoice('2026-10', meter, prices, { ...DEFAULT_TARIFF, supplierMarginCent: 1 }, 5);
+        // 20 kWh × (10 + 1) c = 2.20 €, not 1.10 €
+        expect(inv.energyVariable).toBeCloseTo(2.2, 5);
+        expect(inv.spotAvgCent).toBeCloseTo(10, 5);
+        expect(inv.isComplete).toBe(false);
     });
 });

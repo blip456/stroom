@@ -1,4 +1,5 @@
 import { browser } from '$app/environment';
+import { billedPeak } from './evCosts.js';
 import type { HourlyMeterData } from './types.js';
 
 const STORAGE_KEY = 'ew-meter-data';
@@ -45,6 +46,11 @@ class MeterStore {
             if (date.startsWith(month) && (max === null || kw > max)) max = kw;
         }
         return max;
+    }
+
+    /** Billed capacity (kW) for a month: average of the last 12 monthly peaks. */
+    billedPeakFor(month: string) {
+        return billedPeak(this.peaks, month);
     }
 
     get dateCount() { return Object.keys(this.data).length; }

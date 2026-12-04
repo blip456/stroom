@@ -45,16 +45,18 @@
         for (const d of Object.keys(meterStore.data)) if (d >= COVERAGE_FROM) months.add(monthOf(d));
         return [...months].sort().reverse().map((month) => {
             const entry = evStore.invoice[month];
+            const billed = meterStore.billedPeakFor(month);
             const inv = computeMonthInvoice(
                 month,
                 meterStore.data,
                 priceStore.data,
                 tariffFor(month, settings.tariffs),
-                entry?.peakKw ?? meterStore.peakForMonth(month)
+                entry?.peakKw ?? billed.kw
             );
             return {
                 month,
                 inv,
+                billed,
                 value: entry?.amount ?? inv.total,
                 changed: entry?.amount != null && Math.abs(entry.amount - inv.total) >= 0.005,
                 confirmed: entry?.confirmed ?? false,
@@ -222,16 +224,21 @@
 
                                                     <div class="mt-3 flex items-center justify-between gap-3">
                                                         <label class="text-muted-foreground" for="peak-{r.month}">
-                                                            Piekvermogen (kW){#if !r.inv.peakKnown} <span class="text-amber-600">niet bekend, minimum gebruikt</span>{/if}
+                                                            Gefactureerd piekvermogen (kW){#if !r.inv.peakKnown} <span class="text-amber-600">niet bekend, minimum gebruikt</span>{/if}
                                                         </label>
                                                         <input
                                                             id="peak-{r.month}"
                                                             type="number" inputmode="decimal" step="0.01" min="0"
-                                                            value={evStore.invoice[r.month]?.peakKw ?? meterStore.peakForMonth(r.month) ?? ''}
+                                                            value={evStore.invoice[r.month]?.peakKw ?? (r.billed.kw !== null ? r.billed.kw.toFixed(2) : '')}
                                                             onchange={(e) => setPeak(r.month, e.currentTarget.value)}
                                                             class="w-20 rounded-lg border bg-background px-2 py-1 text-right"
                                                         />
                                                     </div>
+                                                    <p class="mt-1 text-[11px] text-muted-foreground leading-relaxed">
+                                                        Het capaciteitstarief rekent het gemiddelde van de maandpieken van de laatste 12 maanden aan
+                                                        (hier: {r.billed.months} {r.billed.months === 1 ? 'maand' : 'maanden'} data{#if r.billed.monthPeak !== null}, piek deze maand {r.billed.monthPeak.toFixed(2)} kW{/if}).
+                                                        {#if r.billed.months < 12}Met minder dan 12 maanden data is dit een schatting: vul het gefactureerde vermogen van je factuur in als het afwijkt.{/if}
+                                                    </p>
 
                                                     <div class="mt-3 border-t pt-3">
                                                         <p class="text-muted-foreground mb-1.5">

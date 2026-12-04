@@ -134,6 +134,39 @@ export interface MonthInvoice {
     isComplete: boolean;       // every calendar day has meter data and every hour a price
 }
 
+/** The 12 months ending at `month` (inclusive), oldest first. */
+function trailingMonths(month: string, count = 12): string[] {
+    const [y, m] = month.split('-').map(Number);
+    const out: string[] = [];
+    for (let i = count - 1; i >= 0; i--) {
+        const d = new Date(Date.UTC(y, m - 1 - i, 1));
+        out.push(`${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`);
+    }
+    return out;
+}
+
+/**
+ * Billed capacity for a month: the average of the monthly peaks (highest
+ * quarter-hour power, kW) of the last 12 months including this one. Months
+ * without imported data are skipped, so `months` tells how reliable it is.
+ */
+export function billedPeak(
+    dailyPeaks: Record<string, number>,
+    month: string
+): { kw: number | null; months: number; monthPeak: number | null } {
+    const monthly = new Map<string, number>();
+    for (const [date, kw] of Object.entries(dailyPeaks)) {
+        const m = date.slice(0, 7);
+        if (kw > (monthly.get(m) ?? 0)) monthly.set(m, kw);
+    }
+    const peaks = trailingMonths(month).map((m) => monthly.get(m)).filter((v): v is number => v !== undefined);
+    return {
+        kw: peaks.length > 0 ? peaks.reduce((a, b) => a + b, 0) / peaks.length : null,
+        months: peaks.length,
+        monthPeak: monthly.get(month) ?? null
+    };
+}
+
 export function daysInMonth(month: string): number {
     const [y, m] = month.split('-').map(Number);
     return new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -147,7 +180,8 @@ function daysInYear(month: string): number {
 /**
  * Electricity invoice for a month, mirroring the sections of a Flemish bill:
  * Energiekost + Nettarieven + Heffingen, then VAT.
- * `peakKw` is the highest quarter-hour power of the month (null → minimum).
+ * `peakKw` is the billed capacity in kW: the Flemish capacity tariff charges the
+ * average of the last 12 monthly peaks, not the month's own peak (null → minimum).
  */
 export function computeMonthInvoice(
     month: string,
@@ -180,6 +214,15 @@ export function computeMonthInvoice(
         }
     }
 
+    // Hours without a known price still cost something: value them at the
+    // month's average spot price instead of dropping them (the month stays
+    // flagged as incomplete).
+    const unpricedKwh = kwh - pricedKwh;
+    if (unpricedKwh > 0 && pricedKwh > 0) {
+        spotCost += (unpricedKwh * spotCost) / pricedKwh;
+        margin += (unpricedKwh * tariff.supplierMarginCent) / 100;
+    }
+
     const energyVariable = spotCost + margin;
     const injectionCredit = -credit;
     const fixedFee = tariff.fixedFeeYear * prorata;
@@ -202,7 +245,7 @@ export function computeMonthInvoice(
 
     return {
         month, kwh, injectionKwh: injection,
-        spotAvgCent: pricedKwh > 0 ? (spotCost / pricedKwh) * 100 : 0,
+        spotAvgCent: kwh > 0 ? (spotCost / kwh) * 100 : 0,
         peakKw: billedKw, peakKnown: peakKw !== null,
         energyVariable, injectionCredit, fixedFee, green, wkk, energy,
         afname, capacity, dataMgmt, net,
