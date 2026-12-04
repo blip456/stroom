@@ -1,14 +1,19 @@
 <script lang="ts">
     import { onMount } from 'svelte';
     import { goto } from '$app/navigation';
-    import { Settings, Maximize2, X, RotateCcw, CalendarDays, ChevronDown, ChartColumn } from '@lucide/svelte';
+    import { Settings, Maximize2, X, RotateCcw, CalendarDays, ChevronDown, ChartColumn, EvCharger, Euro } from '@lucide/svelte';
     import PriceChart from '$lib/components/PriceChart.svelte';
     import CurrentPriceCard from '$lib/components/CurrentPriceCard.svelte';
     import CheapestWindowCard from '$lib/components/CheapestWindowCard.svelte';
+    import DayStatsCard from '$lib/components/DayStatsCard.svelte';
     import AlertBadge from '$lib/components/AlertBadge.svelte';
     import Seo from '$lib/components/Seo.svelte';
     import { settings } from '$lib/stores.svelte.js';
-    import { meterStore } from '$lib/meterStore.svelte.js';
+    import { evStore } from '$lib/evStore.svelte.js';
+    import EvToggle from '$lib/components/EvToggle.svelte';
+    import PriceBasisToggle from '$lib/components/PriceBasisToggle.svelte';
+    import { tariffFor } from '$lib/tariffs.js';
+    import { marginalCostPerKwh } from '$lib/evCosts.js';
     import { trackEvent } from '$lib/analytics.js';
     import {
         getTodayBelgian,
@@ -50,10 +55,33 @@
                      formatBelgianDate(localDate)
     );
 
+    // Price basis: raw spot price from the API, or the all-in cost per kWh incl. VAT
+    // (price formula + green/WKK/afname/excise, × VAT) per the tariff valid on the shown day.
+    // Prices and thresholds are converted together (monotonic), so colours stay identical.
+    const tariff = $derived(tariffFor(data.date.slice(0, 7), settings.tariffs));
+    const toFullCent = (spotCent: number) => marginalCostPerKwh(spotCent, tariff) * 100;
+    const displayPrices = $derived(
+        settings.fullCost
+            ? data.prices.map((p) => {
+                const cent = toFullCent(p.centPerKwh);
+                return { ...p, centPerKwh: cent, eurMWh: cent * 10 };
+            })
+            : data.prices
+    );
+    const displayThresholds = $derived(
+        settings.fullCost
+            ? {
+                earn: toFullCent(settings.thresholds.earn),
+                nearFree: toFullCent(settings.thresholds.nearFree),
+                cheap: toFullCent(settings.thresholds.cheap)
+            }
+            : settings.thresholds
+    );
+
     // Only show the live price card when we're on today AND the fresh data is loaded
     const currentPrice = $derived(
         isToday && !isNavigating
-            ? (data.prices.find((p) => p.hour === currentHour) ?? null)
+            ? (displayPrices.find((p) => p.hour === currentHour) ?? null)
             : null
     );
 
@@ -91,6 +119,9 @@
     });
 
     const pad = (n: number) => String(n).padStart(2, '0');
+
+    // Meter data for the shown day; EV charging is removed when the toggle is off
+    const meterForDay = $derived(evStore.meterFor(data.date, settings.includeEv));
 
     function navigate(dir: -1 | 1) {
         const [y, m, d] = localDate.split('-').map(Number);
@@ -216,8 +247,8 @@
                 </div>
             {:else}
                 <PriceChart
-                    prices={data.prices}
-                    thresholds={settings.thresholds}
+                    prices={displayPrices}
+                    thresholds={displayThresholds}
                     currentHour={isToday ? currentHour : -1}
                     containerClass="h-full"
                 />
@@ -266,6 +297,20 @@
                     <CalendarDays size={20} />
                 </a>
                 <a
+                    href="/ev"
+                    class="p-2 rounded-xl hover:bg-accent transition-colors text-muted-foreground hover:text-foreground"
+                    aria-label="EV opladen"
+                >
+                    <EvCharger size={20} />
+                </a>
+                <a
+                    href="/controle"
+                    class="p-2 rounded-xl hover:bg-accent transition-colors text-muted-foreground hover:text-foreground"
+                    aria-label="Controle"
+                >
+                    <Euro size={20} />
+                </a>
+                <a
                     href="/settings"
                     class="p-2 rounded-xl hover:bg-accent transition-colors text-muted-foreground hover:text-foreground"
                     aria-label="Instellingen"
@@ -277,7 +322,7 @@
 
         <!-- Current price card (today only, not while navigating) -->
         {#if currentPrice}
-            <CurrentPriceCard price={currentPrice} thresholds={settings.thresholds} />
+            <CurrentPriceCard price={currentPrice} thresholds={displayThresholds} />
         {/if}
 
         <!-- Date navigation + chart card -->
@@ -332,6 +377,17 @@
                     </button>
             </div>
 
+            <!-- Price basis toggle + EV toggle (only when charging sessions are imported) -->
+            <div class="px-4 pt-3 flex flex-wrap items-center gap-2">
+                <PriceBasisToggle />
+                {#if evStore.sessionCount > 0}
+                    <EvToggle />
+                    {#if !settings.includeEv && evStore.evHourly[data.date]}
+                        <span class="text-[11px] text-muted-foreground">EV-laden op deze dag uitgesloten</span>
+                    {/if}
+                {/if}
+            </div>
+
             <!-- Chart -->
             <div class="px-4 pt-4 pb-2 relative">
                 <!-- Fullscreen button overlaid top-right of chart -->
@@ -357,20 +413,31 @@
                     </div>
                 {:else}
                     <PriceChart
-                        prices={data.prices}
-                        thresholds={settings.thresholds}
-                        meterData={meterStore.forDate(data.date)}
+                        prices={displayPrices}
+                        thresholds={displayThresholds}
+                        meterData={meterForDay}
                         currentHour={isToday ? currentHour : -1}
                     />
                 {/if}
             </div>
         </div>
 
+        <!-- Daily analytics: cost actual vs fixed (only when meter data exists for this day) -->
+        {#if !isNavigating && !data.error && data.prices.length > 0}
+            <DayStatsCard
+                date={data.date}
+                prices={data.prices}
+                meter={meterForDay}
+                thresholds={settings.thresholds}
+                {isToday}
+            />
+        {/if}
+
         <!-- Cheapest-window planner -->
         {#if !isNavigating && !data.error && data.prices.length > 0}
             <CheapestWindowCard
-                prices={data.prices}
-                thresholds={settings.thresholds}
+                prices={displayPrices}
+                thresholds={displayThresholds}
                 fromHour={isToday ? currentHour : 0}
                 {isToday}
             />
@@ -379,7 +446,7 @@
         <!-- Legend (boundaries follow the user's thresholds) -->
         <div class="flex flex-wrap gap-2">
             {#each (['green', 'blue', 'amber', 'red'] as const) as level}
-                <AlertBadge {level} label={getAlertLegendLabel(level, settings.thresholds)} />
+                <AlertBadge {level} label={getAlertLegendLabel(level, displayThresholds)} />
             {/each}
         </div>
 

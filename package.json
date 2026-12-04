@@ -14,6 +14,7 @@
         "dev": "vite dev",
         "build": "vite build",
         "preview": "vite preview",
+        "test": "vitest run",
         "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
         "icons": "node scripts/generate-icons.js",
         "release": "commit-and-tag-version --release-as minor",
@@ -46,12 +47,14 @@
         "tslib": "^2.8.1",
         "tw-animate-css": "^1.3.4",
         "typescript": "^5.8.3",
-        "vite": "^6.3.5"
+        "vite": "^6.3.5",
+        "vitest": "^5.1.2"
     },
     "dependencies": {
         "@vercel/kv": "^3.0.0",
         "chart.js": "^4.5.1",
         "fast-xml-parser": "^4.5.0",
+        "read-excel-file": "^9.3.20",
         "web-push": "^3.6.7"
     }
 }

@@ -3,6 +3,7 @@
     import { onMount } from 'svelte';
     import { settings } from '$lib/stores.svelte.js';
     import { meterStore } from '$lib/meterStore.svelte.js';
+    import { evStore } from '$lib/evStore.svelte.js';
     import { priceStore } from '$lib/priceStore.svelte.js';
     import { browser } from '$app/environment';
 
@@ -11,6 +12,7 @@
     onMount(() => {
         settings.load();
         meterStore.load();
+        evStore.load();
         priceStore.load();
     });
 

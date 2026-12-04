@@ -19,6 +19,17 @@ export so you can see what each hour really cost you.
   device), and drawn on the chart's right axis.
 - **Period overview** — day/week/month totals: consumption, injection,
   actual cost vs. a fixed-price reference, savings and average price.
+- **EV charging tracker** (`/ev`) — import the charge-point provider's session
+  export (.xlsx/.csv). Per month: kWh charged, the amount reimbursed, and what
+  the charging cost you (hourly spot price + your tariff components), with a
+  chart, a result table and a break-even/gain/loss summary. Sessions are placed
+  on hours using your Fluvius load, which also powers the **Incl./Excl. EV**
+  toggle on the home chart and stats.
+- **Invoice check** — tariff settings (energy, network, levies, VAT, with
+  validity periods) give a proposed monthly electricity total, including the
+  capacity-tariff peak from the quarter-hour data. Edit it to match your real
+  invoice and confirm it; same for the reimbursement received.
+- **Backup** — export/restore all local data as JSON from settings.
 - **PWA** — installable, offline shell via a service worker.
 
 ## Tech stack
@@ -51,6 +62,7 @@ npm run dev
 | `npm run dev`     | Start the dev server                           |
 | `npm run build`   | Production build (Vercel adapter)              |
 | `npm run preview` | Preview the production build                   |
+| `npm run test`    | Unit tests (vitest) for parsers and cost maths |
 | `npm run check`   | `svelte-check` type checking (also runs pre-push) |
 | `npm run icons`   | Regenerate PWA icons from `static/icons/icon.svg` |
 | `npm run deploy`  | Release (auto minor bump + changelog + tag) and push `dev` |
@@ -77,7 +89,8 @@ src/
 │   └── components/           # PriceChart, CurrentPriceCard, AlertBadge
 ├── routes/
 │   ├── +page.svelte          # main chart + period overview
-│   ├── settings/             # thresholds, notifications, Fluvius import
+│   ├── ev/                   # EV charging: reimbursement vs cost, invoice check
+│   ├── settings/             # thresholds, notifications, Fluvius/EV import, tariffs, backup
 │   └── api/
 │       ├── prices/           # GET ?date=YYYY-MM-DD (single day)
 │       ├── prices/range/     # GET ?from=…&to=… (≤ 31 days)

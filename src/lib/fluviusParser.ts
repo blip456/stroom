@@ -4,6 +4,7 @@ export type FluviusFileType = 'kwartiertotalen' | 'dagtotalen' | 'unknown';
 
 export interface ParseResult {
     data: Record<string, HourlyMeterData[]>; // keyed by YYYY-MM-DD
+    peaks: Record<string, number>;           // highest quarter-hour consumption power per day (kW)
     rowsRead: number;
     daysFound: number;
     daysSkipped: number; // days present in file but with no valid readings (e.g. "Geen verbruik")
@@ -22,7 +23,7 @@ export function parseFluviusCsv(text: string): ParseResult {
     // Strip UTF-8 BOM if present
     const cleaned = text.startsWith('﻿') ? text.slice(1) : text;
     const lines = cleaned.split(/\r?\n/).filter((l) => l.trim());
-    if (lines.length < 2) return { data: {}, rowsRead: 0, daysFound: 0, daysSkipped: 0, dateFrom: null, dateTo: null, fileType: 'unknown' };
+    if (lines.length < 2) return { data: {}, peaks: {}, rowsRead: 0, daysFound: 0, daysSkipped: 0, dateFrom: null, dateTo: null, fileType: 'unknown' };
 
     // Auto-detect separator from header line
     const sep = lines[0].includes('\t') ? '\t' : ';';
@@ -38,7 +39,7 @@ export function parseFluviusCsv(text: string): ParseResult {
 
     // Dagtotalen files have no hourly breakdown — reject early with a clear signal.
     if (fileType === 'dagtotalen') {
-        return { data: {}, rowsRead: 0, daysFound: 0, daysSkipped: 0, dateFrom: null, dateTo: null, fileType };
+        return { data: {}, peaks: {}, rowsRead: 0, daysFound: 0, daysSkipped: 0, dateFrom: null, dateTo: null, fileType };
     }
 
     // Track dates that appear in the file (for skipped-day count)
@@ -46,6 +47,8 @@ export function parseFluviusCsv(text: string): ParseResult {
 
     // Accumulate per date → hour → {consumption, injection}
     const acc: Record<string, Record<number, { consumption: number; injection: number }>> = {};
+    // Per quarter-hour consumption (all Afname registers summed) → daily peak power
+    const quarters: Record<string, number> = {}; // `${isoDate}|${HH:MM}` → kWh
     let rowsRead = 0;
 
     for (const line of dataLines) {
@@ -82,7 +85,11 @@ export function parseFluviusCsv(text: string): ParseResult {
         acc[isoDate] ??= {};
         acc[isoDate][hour] ??= { consumption: 0, injection: 0 };
 
-        if (isConsumption) acc[isoDate][hour].consumption += volume;
+        if (isConsumption) {
+            acc[isoDate][hour].consumption += volume;
+            const qKey = `${isoDate}|${fromTime.slice(0, 5)}`;
+            quarters[qKey] = (quarters[qKey] ?? 0) + volume;
+        }
         if (isInjection)   acc[isoDate][hour].injection   += volume;
 
         rowsRead++;
@@ -99,12 +106,21 @@ export function parseFluviusCsv(text: string): ParseResult {
             .sort((a, b) => a.hour - b.hour);
     }
 
+    // Quarter-hour kWh × 4 = average power in kW; keep the daily maximum
+    const peaks: Record<string, number> = {};
+    for (const [key, kwh] of Object.entries(quarters)) {
+        const date = key.split('|')[0];
+        const kw = Math.round(kwh * 4 * 1000) / 1000;
+        if (kw > (peaks[date] ?? 0)) peaks[date] = kw;
+    }
+
     const daysFound  = Object.keys(data).length;
     const daysSkipped = seenDates.size - daysFound;
     const sortedDates = Object.keys(data).sort();
 
     return {
         data,
+        peaks,
         rowsRead,
         daysFound,
         daysSkipped,
