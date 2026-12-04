@@ -12,12 +12,14 @@
         points,
         showKwh = true,
         showReimbursed = true,
-        showOwnCost = true
+        showOwnCost = true,
+        loading = false
     }: {
         points: EvChartPoint[];
         showKwh?: boolean;
         showReimbursed?: boolean;
         showOwnCost?: boolean;
+        loading?: boolean;
     } = $props();
 
     let canvas: HTMLCanvasElement;
@@ -99,5 +101,10 @@
 </script>
 
 <div class="h-56 relative">
-    <canvas bind:this={canvas}></canvas>
+    <canvas bind:this={canvas} class="transition-opacity {loading ? 'opacity-30' : ''}"></canvas>
+    {#if loading}
+        <div class="absolute inset-0 flex items-center justify-center" role="status" aria-label="Prijzen laden">
+            <span class="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin"></span>
+        </div>
+    {/if}
 </div>

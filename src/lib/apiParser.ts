@@ -51,6 +51,49 @@ export async function fetchFromEneco(
     });
 }
 
+/**
+ * Fetch a whole date range from Eneco in ONE request. The upstream API takes
+ * startDate/endDate, so a month costs one round trip instead of ~30.
+ * Returns prices grouped by date; dates without records are omitted.
+ */
+export async function fetchRangeFromEneco(
+    from: string,
+    to: string,
+    thresholds: Thresholds = DEFAULT_THRESHOLDS
+): Promise<Record<string, HourlyPrice[]>> {
+    const params = new URLSearchParams({ startDate: from, endDate: to, aggregation: 'hourly' });
+
+    const res = await fetch(`${ENECO_URL}?${params}`);
+    if (!res.ok) throw new Error(`Eneco HTTP ${res.status}`);
+
+    const body = await res.json();
+    const records: Array<{ date: string; time: string; price: number }> = body?.data?.records;
+    if (!Array.isArray(records)) throw new Error('Eneco: no records found in response');
+
+    const byDate = new Map<string, Map<number, HourlyPrice>>();
+    for (const record of records) {
+        const hour = Number(record.time.split(':')[0]);
+        const centPerKwh = eurMWhToCentPerKwh(record.price);
+        const utcMs = getMidnightBrusselsAsUTC(record.date).getTime() + hour * 3_600_000;
+        const day = byDate.get(record.date) ?? new Map<number, HourlyPrice>();
+        // Upstream occasionally repeats an hour — keep one entry per hour
+        day.set(hour, {
+            hour,
+            eurMWh: record.price,
+            centPerKwh,
+            alertLevel: getAlertLevel(centPerKwh, thresholds),
+            isoTimestamp: new Date(utcMs).toISOString()
+        });
+        byDate.set(record.date, day);
+    }
+
+    const out: Record<string, HourlyPrice[]> = {};
+    for (const [date, hours] of byDate) {
+        out[date] = [...hours.values()].sort((a, b) => a.hour - b.hour);
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------------------
 // Secondary source: APX Group REST API (used by Eneco BE, no auth required)
 // ---------------------------------------------------------------------------

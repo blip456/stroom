@@ -25,15 +25,16 @@
     const round2 = (v: number) => Math.round(v * 100) / 100;
 
     // ── Prices for every date we need (EV hours + metered days since 2026) ───
-    let isLoadingPrices = $state(false);
+    let pendingLoads = $state(0);
+    const isLoadingPrices = $derived(pendingLoads > 0);
     $effect(() => {
         const dates = new Set<string>();
         for (const d of Object.keys(meterStore.data)) if (d >= COVERAGE_FROM && d <= today) dates.add(d);
         for (const d of Object.keys(evStore.evHourly)) if (d <= today) dates.add(d);
         const missing = [...dates].filter((d) => !priceStore.data[d]);
         if (missing.length === 0) return;
-        isLoadingPrices = true;
-        loadMissingPrices(missing).finally(() => { isLoadingPrices = false; });
+        pendingLoads++;
+        loadMissingPrices(missing).finally(() => { pendingLoads--; });
     });
 
     // ── EV result per month ──────────────────────────────────────────────────
@@ -232,7 +233,7 @@
                     </div>
                 </div>
                 <div class="px-4 py-3">
-                    <EvChart points={chartPoints} {showKwh} {showReimbursed} {showOwnCost} />
+                    <EvChart points={chartPoints} {showKwh} {showReimbursed} {showOwnCost} loading={isLoadingPrices} />
                 </div>
             </div>
 
