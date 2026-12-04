@@ -607,7 +607,7 @@
                 {/each}
 
                 <p class="text-xs text-muted-foreground">
-                    <strong>Marge op spotprijs</strong>: laat op 0 staan tot je op de EV-pagina je factuur controleert, daar kan je ze laten berekenen uit je factuur.
+                    <strong>Marge op spotprijs</strong>: laat op 0 staan tot je op de Controle-pagina je factuur controleert, daar kan je ze laten berekenen uit je factuur.
                 </p>
 
                 {#if settings.tariffs.length > 1}

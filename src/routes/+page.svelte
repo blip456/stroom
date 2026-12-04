@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onMount } from 'svelte';
     import { goto } from '$app/navigation';
-    import { Settings, Maximize2, X, RotateCcw, CalendarDays, ChevronDown, ChartColumn, EvCharger } from '@lucide/svelte';
+    import { Settings, Maximize2, X, RotateCcw, CalendarDays, ChevronDown, ChartColumn, EvCharger, Euro } from '@lucide/svelte';
     import PriceChart from '$lib/components/PriceChart.svelte';
     import CurrentPriceCard from '$lib/components/CurrentPriceCard.svelte';
     import CheapestWindowCard from '$lib/components/CheapestWindowCard.svelte';
@@ -276,6 +276,13 @@
                     aria-label="EV opladen"
                 >
                     <EvCharger size={20} />
+                </a>
+                <a
+                    href="/controle"
+                    class="p-2 rounded-xl hover:bg-accent transition-colors text-muted-foreground hover:text-foreground"
+                    aria-label="Controle"
+                >
+                    <Euro size={20} />
                 </a>
                 <a
                     href="/settings"

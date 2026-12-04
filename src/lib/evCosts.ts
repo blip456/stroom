@@ -24,6 +24,14 @@ function slotKey(ms: number): { date: string; hour: number } {
     };
 }
 
+const MONTHS_NL = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+
+/** "2026-05" → "mei 2026" */
+export function monthLabel(month: string): string {
+    const [y, m] = month.split('-').map(Number);
+    return `${MONTHS_NL[m - 1]} ${y}`;
+}
+
 export const monthOf = (isoOrDate: string) => isoOrDate.slice(0, 7);
 
 /**
