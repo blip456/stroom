@@ -160,6 +160,23 @@
                 ctx.moveTo(left, y);
                 ctx.lineTo(right, y);
                 ctx.stroke();
+
+                // Label at the right end of the line, same €/kWh format as the y-axis
+                const label = `gem. €${(avg / 100).toFixed(4).replace('.', ',')}`;
+                ctx.setLineDash([]);
+                ctx.font = '600 11px sans-serif';
+                ctx.textAlign = 'right';
+                ctx.textBaseline = 'middle';
+                const padX = 5, h = 16;
+                const w = ctx.measureText(label).width + padX * 2;
+                // Sit just above the line, or below it when there is no room at the top
+                const boxY = y - h - 2 >= top ? y - h - 2 : y + 2;
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+                ctx.beginPath();
+                ctx.roundRect(right - w, boxY, w, h, 4);
+                ctx.fill();
+                ctx.fillStyle = 'rgb(100, 116, 139)';
+                ctx.fillText(label, right - padX, boxY + h / 2);
                 ctx.restore();
             }
         };
